@@ -166,45 +166,35 @@ export default function App() {
   // 4. SXR8 API FUNKTSIOONID
   // -------------------------
   async function getSxr8History(startDate, endDate) {
-    const start = Math.floor(new Date(startDate).getTime() / 1000);
-    const end = Math.floor(new Date(endDate).getTime() / 1000) + (24 * 60 * 60);
+  const url = new URL("https://sxr8-sxr8-api.sirlikont.workers.dev/");
+  url.searchParams.set("start", startDate);
+  url.searchParams.set("end", endDate);
 
-    const targetUrl = `https://query1.finance.yahoo.com/v8/finance/chart/SXR8.DE?period1=${start}&period2=${end}&interval=1d`;
+  const response = await fetch(url);
 
-    const proxies = [
-      `https://corsproxy.io/?${encodeURIComponent(targetUrl)}`,
-      `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
-      `https://cors-anywhere.herokuapp.com/${targetUrl}`,
-      targetUrl
-    ];
-
-    for (const url of proxies) {
-      try {
-        const response = await fetch(url, {
-          headers: {
-            'X-Requested-With': 'XMLHttpRequest'
-          }
-        });
-        const json = await response.json();
-
-        if (json.chart && json.chart.result && json.chart.result.length > 0) {
-          const result = json.chart.result[0];
-          const prices = result.indicators.quote[0];
-          const priceData = prices.adjclose || prices.close;
-          return result.timestamp.map((time, index) => ({
-            date: new Date(time * 1000),
-            price: priceData[index]
-          }));
-        }
-      } catch {
-        console.log(`Failed with ${url}, trying next option...`);
-        continue;
-      }
-    }
-
-    console.error("All proxy options failed");
-    return [];
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}));
+    throw new Error(errorData.error || `Päring ebaõnnestus (${response.status})`);
   }
+
+  const json = await response.json();
+  const result = json?.chart?.result?.[0];
+
+  if (!result?.timestamp?.length) {
+    throw new Error("Hinnapäring ei tagastanud SXR8 hindu.");
+  }
+
+  const adjustedPrices = result.indicators?.adjclose?.[0]?.adjclose;
+  const closingPrices = result.indicators?.quote?.[0]?.close;
+  const priceData = adjustedPrices || closingPrices || [];
+
+  return result.timestamp
+    .map((time, index) => ({
+      date: new Date(time * 1000),
+      price: priceData[index],
+    }))
+    .filter((item) => Number.isFinite(item.price) && item.price > 0);
+}
 
   function getClosestPrice(prices, date) {
     const target = new Date(date);
@@ -268,40 +258,40 @@ export default function App() {
   }
 
   useEffect(() => {
-    const fetchSxr8Data = async () => {
-      if (!startDate || !endDate) return;
+  const fetchSxr8Data = async () => {
+    if (!startDate || !endDate) return;
 
-      const now = new Date();
-      const start = new Date(startDate);
-      const end = new Date(endDate);
+    const now = new Date();
+    const start = new Date(startDate);
+    const end = new Date(endDate);
 
-      if (start > now || end > now) {
-        setSxr8Error("Cannot fetch SXR8 data for future dates");
-        setSxr8Prices([]);
-        return;
-      }
+    if (start > now || end > now) {
+      setSxr8Error("SXR8 andmeid ei saa tulevaste kuupäevade kohta laadida.");
+      setSxr8Prices([]);
+      return;
+    }
 
-      setLoadingSxr8(true);
-      setSxr8Error("");
+    setLoadingSxr8(true);
+    setSxr8Error("");
 
+    try {
       const prices = await getSxr8History(startDate, endDate);
-
-      console.log("SXR8 hinnad:");
-      console.log(prices);
-      console.log("Esimene hind:", prices[0]);
-      console.log("Viimane hind:", prices[prices.length - 1]);
-
-      setLoadingSxr8(false);
+      setSxr8Prices(prices);
 
       if (prices.length === 0) {
-        setSxr8Error("Failed to fetch SXR8 data - API may be blocked by CORS. Try using past dates (e.g., 2024-01-01 to 2024-07-01) to test.");
+        setSxr8Error("Valitud ajavahemiku kohta ei leitud SXR8 hindu.");
       }
+    } catch (error) {
+      console.error("SXR8 päringu viga:", error);
+      setSxr8Prices([]);
+      setSxr8Error(error.message || "SXR8 andmete laadimine ebaõnnestus.");
+    } finally {
+      setLoadingSxr8(false);
+    }
+  };
 
-      setSxr8Prices(prices);
-    };
-
-    fetchSxr8Data();
-  }, [startDate, endDate]);
+  fetchSxr8Data();
+}, [startDate, endDate]);
 
   const sortedTransactions = [...validTransactions].sort((a, b) => new Date(a.date) - new Date(b.date));
   const sxr8Shares = sxr8Prices.length > 0 ? calculateSxr8Shares(sortedTransactions, sxr8Prices) : 0;
